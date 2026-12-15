@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">
+<title>João Barber — Agende seu horário</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<header>
+<svg viewBox="0 0 64 48" role="img" aria-label="Logo JB"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e9d5ff"/><stop offset="1" stop-color="#9b30ff"/></linearGradient></defs><text x="32" y="42" text-anchor="middle" font-family="Arial Black,Arial,sans-serif" font-weight="900" font-size="48" fill="url(#g)">JB</text></svg>
+<div><h1>João barber</h1><p>Agende seu horário online</p></div>
+</header>
+<main>
+<section aria-labelledby="h1"><h2 id="h1">1. Escolha o serviço</h2><div id="services"></div>
+<p class="note" id="wa-note"></p></section>
+<section id="s2" hidden aria-labelledby="h2"><h2 id="h2">2. Escolha o dia</h2><div class="row" id="days" role="group" aria-label="Dias disponíveis"></div></section>
+<section id="s3" hidden aria-labelledby="h3t"><h2 id="h3t">3. Escolha o horário</h2><div id="slots" aria-live="polite"></div></section>
+<section id="s4" hidden aria-labelledby="h4"><h2 id="h4">4. Seus dados</h2>
+<div class="sum" id="sum"></div>
+<label for="name">Seu nome</label><input id="name" autocomplete="name" maxlength="60">
+<label for="phone">Seu WhatsApp (com DDD)</label><input id="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="(87) 99999-9999">
+<p class="msg" id="msg" role="alert"></p>
+<button class="btn" id="go">Confirmar agendamento</button></section>
+<section id="done" hidden aria-live="polite"><h2>✅ Agendado!</h2><div class="sum" id="dsum"></div>
+<p>Chegue uns minutinhos antes. Se não puder vir, avise pelo WhatsApp.</p><a class="btn" id="dwa" style="display:block;text-align:center;text-decoration:none">Avisar no WhatsApp</a>
+<p><button class="btn sec" onclick="location.reload()">Fazer outro agendamento</button></p></section>
+</main>
+<script>
+const $=s=>document.querySelector(s),st={};
+const hm=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+const R=v=>v==null?'Consultar':'R$ '+String(v).replace('.',',');
+const dl=d=>new Date(d+'T12:00:00Z').toLocaleDateString('pt-BR',{timeZone:'UTC',weekday:'long',day:'numeric',month:'long'});
+const api=async(u,o)=>{const r=await fetch(u,o);const j=await r.json();if(!r.ok)throw Object.assign(new Error(j.error||'Erro'),{code:r.status});return j};
+const dem={baixa:'Tempo baixo',média:'Tempo médio',alta:'Tempo alto'};
+function show(id){$(id).hidden=false}
+function pick(container,btn){container.querySelectorAll('[aria-pressed]').forEach(b=>b.setAttribute('aria-pressed','false'));btn.setAttribute('aria-pressed','true')}
+(async()=>{
+ const c=st.cfg=await api('/api/config');
+ $('#wa-note').innerHTML='Descoloração, nevou, pigmentação com cor diferente, cortes com riscos ou acabamentos detalhados? <a href="https://wa.me/'+c.whatsapp+'?text='+encodeURIComponent('Olá! Quero agendar um serviço especial.')+'">Agende pelo WhatsApp</a>.';
+ const box=$('#services');
+ for(const g of ['Serviços','Combos']){
+  const h=document.createElement('h3');h.textContent=g;box.append(h);
+  const gr=document.createElement('div');gr.className='grid';box.append(gr);
+  c.services.filter(s=>s.group===g).forEach(s=>{
+   const b=document.createElement('button');b.className='opt';b.setAttribute('aria-pressed','false');
+   b.innerHTML='<b></b><small></small><span class="badge"></span>';
+   b.children[0].textContent=s.name;b.children[1].textContent=R(s.price)+' • '+s.min+' min';b.children[2].textContent=dem[s.demand];
+   if(s.whatsapp){b.children[1].textContent='Consultar • '+s.min+' min';b.onclick=()=>{location.href='https://wa.me/'+c.whatsapp+'?text='+encodeURIComponent('Olá! Quero agendar: '+s.name)}}
+   else b.onclick=()=>{st.sv=s;pick(box,b);st.date=st.start=null;$('#s3').hidden=$('#s4').hidden=true;buildDays();show('#s2');$('#s2').scrollIntoView({behavior:'smooth',block:'nearest'})};
+   gr.append(b)});
+ }
+})();
+function buildDays(){
+ const box=$('#days');box.innerHTML='';const c=st.cfg;let n=0;
+ for(let i=0;i<=c.maxDays&&n<21;i++){
+  const d=new Date(c.today+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+i);
+  if(c.closedDays.includes(d.getUTCDay()))continue;n++;
+  const iso=d.toISOString().slice(0,10);
+  const b=document.createElement('button');b.className='day';b.setAttribute('aria-pressed','false');
+  b.innerHTML='<small></small><b></b>';
+  b.children[0].textContent=i===0?'Hoje':d.toLocaleDateString('pt-BR',{timeZone:'UTC',weekday:'short'}).replace('.','');
+  b.children[1].textContent=d.toLocaleDateString('pt-BR',{timeZone:'UTC',day:'2-digit',month:'2-digit'});
+  b.setAttribute('aria-label',dl(iso));
+  b.onclick=()=>{pick(box,b);st.date=iso;st.start=null;$('#s4').hidden=true;loadSlots()};
+  box.append(b)}
+}
+async function loadSlots(){
+ const box=$('#slots');box.textContent='Carregando…';show('#s3');
+ try{const {slots}=await api('/api/slots?date='+st.date+'&service='+st.sv.id);
+  box.innerHTML='';
+  if(!slots.length){box.innerHTML='<p class="empty">Sem horários livres nesse dia. Escolha outro dia.</p>';return}
+  for(const [t,a,b] of [['Manhã',0,720],['Tarde',720,1440]]){
+   const l=slots.filter(s=>s>=a&&s<b);if(!l.length)continue;
+   const h=document.createElement('h3');h.textContent=t;const r=document.createElement('div');r.className='row';box.append(h,r);
+   l.forEach(s=>{const x=document.createElement('button');x.className='chip';x.setAttribute('aria-pressed','false');x.textContent=hm(s);
+    x.onclick=()=>{pick(box,x);st.start=s;$('#sum').innerHTML='<b></b><br><span></span>';$('#sum').children[0].textContent=st.sv.name+' — '+R(st.sv.price);$('#sum').children[2].textContent=dl(st.date)+', '+hm(s)+' às '+hm(s+st.sv.min);$('#msg').textContent='';show('#s4');$('#s4').scrollIntoView({behavior:'smooth',block:'nearest'})};r.append(x)})}
+ }catch(e){box.textContent='Erro ao carregar horários. Tente novamente.'}
+}
+$('#go').onclick=async()=>{
+ const m=$('#msg');m.className='msg';m.textContent='';$('#go').disabled=true;
+ try{
+  const r=await api('/api/book',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({service:st.sv.id,date:st.date,start:st.start,name:$('#name').value,phone:$('#phone').value})});
+  ['#s2','#s3','#s4'].forEach(i=>$(i).hidden=true);
+  const txt=st.sv.name+' — '+dl(st.date)+', '+hm(r.start)+' às '+hm(r.end);
+  $('#dsum').textContent=txt;
+  $('#dwa').href='https://wa.me/'+st.cfg.whatsapp+'?text='+encodeURIComponent('Olá! Agendei pelo site: '+txt+'. Nome: '+$('#name').value);
+  show('#done');$('#done').scrollIntoView();
+ }catch(e){m.className='msg err';m.textContent=e.message;if(e.code===409)loadSlots()}
+ $('#go').disabled=false};
+</script></body></html>

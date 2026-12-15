@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="robots" content="noindex,nofollow">
+<title>Painel — João Barber</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<header><svg viewBox="0 0 64 48" role="img" aria-label="Logo JB"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e9d5ff"/><stop offset="1" stop-color="#9b30ff"/></linearGradient></defs><text x="32" y="42" text-anchor="middle" font-family="Arial Black,Arial,sans-serif" font-weight="900" font-size="48" fill="url(#g)">JB</text></svg>
+<div><h1>Painel do barbeiro</h1><p>Uso privado</p></div></header>
+<main>
+<section id="login"><h2>Entrar</h2><label for="pw">Senha</label><input id="pw" type="password" autocomplete="current-password"><p class="msg err" id="lm" role="alert"></p><button class="btn" id="lb">Entrar</button></section>
+
+<div id="app" hidden>
+<section><div class="row" style="align-items:center;justify-content:space-between">
+<div class="row"><button class="btn sec sm" id="prev" aria-label="Dia anterior">‹</button><input type="date" id="date" style="width:auto" aria-label="Data"><button class="btn sec sm" id="next" aria-label="Próximo dia">›</button><button class="btn sec sm" id="today">Hoje</button></div>
+<button class="btn sec sm" id="out">Sair</button></div>
+<h2 id="dt" style="margin-top:14px"></h2><div id="list"></div></section>
+
+<section><h2>Novo atendimento (presencial / WhatsApp)</h2>
+<label for="sv">Serviço</label><select id="sv"></select>
+<div id="custom" hidden><label for="cl">Descrição do serviço</label><input id="cl" maxlength="60" placeholder="Ex.: Descoloração, Nevou…">
+<div class="row"><div style="flex:1"><label for="cm">Duração (min)</label><input id="cm" type="number" min="10" max="240" step="5" value="60"></div><div style="flex:1"><label for="cp">Preço (R$)</label><input id="cp" type="number" min="0" step="0.5"></div></div></div>
+<label for="cn">Nome do cliente</label><input id="cn" maxlength="60">
+<label for="ct">WhatsApp (opcional)</label><input id="ct" type="tel" inputmode="tel">
+<h3>Horários livres neste dia</h3><div id="slots" class="row" aria-live="polite"></div>
+<p class="msg" id="am" role="alert"></p><button class="btn" id="add" disabled>Agendar</button></section>
+</div>
+</main>
+<script>
+const $=s=>document.querySelector(s),st={start:null,svs:[]};
+const hm=m=>String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0');
+const R=v=>'R$ '+String(v??0).replace('.',',');
+const dl=d=>new Date(d+'T12:00:00Z').toLocaleDateString('pt-BR',{timeZone:'UTC',weekday:'long',day:'numeric',month:'long'});
+const post=(u,b)=>api(u,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b||{})});
+async function api(u,o){const r=await fetch(u,o);const j=await r.json().catch(()=>({}));if(r.status===401&&u!=='/api/admin/login'){showLogin();throw new Error('Sessão expirada')}if(!r.ok)throw new Error(j.error||'Erro');return j}
+function showLogin(){$('#login').hidden=false;$('#app').hidden=true}
+const shift=n=>{const d=new Date($('#date').value+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);$('#date').value=d.toISOString().slice(0,10);load()};
+async function load(){
+ const date=$('#date').value;$('#dt').textContent=dl(date);
+ const j=await api('/api/admin/day?date='+date);
+ if(!st.svs.length){st.svs=j.services;$('#sv').innerHTML=j.services.map(s=>`<option value="${s.id}">${s.name} — ${s.min} min</option>`).join('')+'<option value="_c">Outro (personalizado)…</option>'}
+ const L=$('#list');L.innerHTML='';
+ if(!j.bookings.length)L.innerHTML='<p class="empty">Nenhum atendimento neste dia.</p>';
+ for(const b of j.bookings){
+  const off=b.status!=='active',d=document.createElement('div');d.className='bk'+(off?' off':'');
+  const info=document.createElement('div');
+  info.innerHTML='<div class="t"></div><div></div><small></small>';
+  info.children[0].textContent=hm(b.start_min)+' – '+hm(b.end_min);
+  info.children[1].textContent=b.client_name+' • '+b.label+' • '+R(b.price);
+  info.children[2].textContent=(b.phone?b.phone+' • ':'')+(b.source==='site'?'Agendado pelo site':'Lançado por você')+(b.status==='noshow'?' • FALTOU':b.status==='cancelled'?' • CANCELADO':'');
+  const a=document.createElement('div');a.className='acts';
+  const mk=(t,s)=>{const x=document.createElement('button');x.className='btn sec sm';x.textContent=t;x.onclick=async()=>{try{await post('/api/admin/status',{id:b.id,status:s});load();slots()}catch(e){alert(e.message)}};a.append(x)};
+  if(!off){mk('Cancelar','cancelled');mk('Faltou','noshow')}else mk('Reativar','active');
+  if(b.phone){const w=document.createElement('a');w.className='btn sec sm';w.style.textDecoration='none';w.textContent='WhatsApp';w.href='https://wa.me/55'+b.phone.replace(/^55/,'');w.target='_blank';w.rel='noopener';a.append(w)}
+  d.append(info,a);L.append(d)}
+ slots();
+}
+function cur(){const v=$('#sv').value;return v==='_c'?{min:parseInt($('#cm').value,10)}:{service:v}}
+async function slots(){
+ st.start=null;$('#add').disabled=true;const box=$('#slots');
+ const c=cur(),q=c.service?'service='+c.service:'min='+c.min;
+ if(!c.service&&!(c.min>=10)){box.textContent='';return}
+ const {slots}=await api('/api/slots?date='+$('#date').value+'&'+q);
+ box.innerHTML=slots.length?'':'<p class="empty">Sem horários livres para essa duração.</p>';
+ slots.forEach(s=>{const x=document.createElement('button');x.className='chip';x.setAttribute('aria-pressed','false');x.textContent=hm(s);x.onclick=()=>{box.querySelectorAll('[aria-pressed]').forEach(b=>b.setAttribute('aria-pressed','false'));x.setAttribute('aria-pressed','true');st.start=s;$('#add').disabled=false};box.append(x)});
+}
+$('#sv').onchange=()=>{$('#custom').hidden=$('#sv').value!=='_c';slots()};$('#cm').onchange=slots;
+$('#add').onclick=async()=>{
+ const m=$('#am');m.className='msg';m.textContent='';const c=cur();
+ try{await post('/api/admin/book',{...c,label:$('#cl').value,price:$('#cp').value,date:$('#date').value,start:st.start,name:$('#cn').value,phone:$('#ct').value});
+  m.className='msg ok';m.textContent='Agendado!';$('#cn').value=$('#ct').value='';load()}catch(e){m.className='msg err';m.textContent=e.message;slots()}};
+$('#prev').onclick=()=>shift(-1);$('#next').onclick=()=>shift(1);$('#date').onchange=load;
+$('#today').onclick=async()=>{const j=await api('/api/admin/day?date=2000-01-01');$('#date').value=j.today;load()};
+$('#out').onclick=async()=>{await post('/api/admin/logout');showLogin()};
+async function enter(){try{const j=await api('/api/admin/day?date=2000-01-01');$('#date').value=j.today;$('#login').hidden=true;$('#app').hidden=false;load()}catch(e){showLogin()}}
+$('#lb').onclick=async()=>{try{await post('/api/admin/login',{password:$('#pw').value});$('#pw').value='';enter()}catch(e){$('#lm').textContent=e.message}};
+$('#pw').onkeydown=e=>{if(e.key==='Enter')$('#lb').click()};
+enter();
+</script></body></html>
