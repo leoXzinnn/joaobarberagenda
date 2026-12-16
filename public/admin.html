@@ -23,6 +23,7 @@
 <h3>Horários livres neste dia</h3><div id="slots" class="row" aria-live="polite"></div>
 <p class="msg" id="am" role="alert"></p><button class="btn" id="add" disabled>Agendar</button></section>
 <section><h2>Folgas e encerramentos</h2>
+<p class="hint">Enquanto o período estiver em andamento, o agendamento fica totalmente bloqueado no site. Antes dele começar, apenas os dias/horários afetados ficam indisponíveis.</p>
 <div class="row"><div style="flex:1;min-width:140px"><label for="fs">De</label><input type="date" id="fs"></div><div style="flex:1;min-width:140px"><label for="fe">Até</label><input type="date" id="fe"></div></div>
 <label class="chk"><input type="checkbox" id="fall" checked> Dia inteiro</label>
 <div id="fhrs" class="row" hidden><div style="flex:1"><label for="ff">Das</label><input type="time" id="ff" value="08:00"></div><div style="flex:1"><label for="ft">Até</label><input type="time" id="ft" value="12:00"></div></div>
@@ -56,7 +57,7 @@ async function load(){
   info.children[2].textContent=(b.phone?b.phone+' • ':b.instagram?'@'+b.instagram+' • ':'sem contato • ')+(b.source==='site'?'Agendado pelo site':'Lançado por você')+(b.status==='noshow'?' • FALTOU':b.status==='cancelled'?' • CANCELADO':'');
   const a=document.createElement('div');a.className='acts';
   const mk=(t,s)=>{const x=document.createElement('button');x.className='btn sec sm';x.textContent=t;x.onclick=async()=>{try{await post('/api/admin/status',{id:b.id,status:s});load();slots()}catch(e){alert(e.message)}};a.append(x)};
-  if(!off){mk('Cancelar','cancelled');mk('Faltou','noshow')}else mk('Reativar','active');
+  if(!off){mk('Cancelar','cancelled');mk('Faltou','noshow')}else{mk('Reativar','active');const x=document.createElement('button');x.className='btn sec sm';x.textContent='Excluir';x.onclick=async()=>{if(!confirm('Excluir este registro de vez?'))return;try{await post('/api/admin/delete',{id:b.id});load()}catch(e){alert(e.message)}};a.append(x)}
   if(b.phone){const w=document.createElement('a');w.className='btn sec sm';w.style.textDecoration='none';w.textContent='WhatsApp';w.href='https://wa.me/55'+b.phone.replace(/^55/,'');w.target='_blank';w.rel='noopener';a.append(w)}
   d.append(info,a);L.append(d)}
  slots();

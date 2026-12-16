@@ -9,6 +9,8 @@
 <main>
 <div class="social" id="social"></div>
 <div id="avisos"></div>
+<p class="note" id="lockmsg" role="alert" hidden style="font-weight:700;font-size:1.05rem"></p>
+<div id="booking">
 <section aria-labelledby="h1"><h2 id="h1">1. Escolha o serviço</h2><div id="services"></div>
 <p class="note" id="wa-note"></p></section>
 <section id="s2" hidden aria-labelledby="h2"><h2 id="h2">2. Escolha o dia</h2><div class="row" id="days" role="group" aria-label="Dias disponíveis"></div></section>
@@ -21,10 +23,11 @@
 <div id="ig-box" hidden><label for="ig">Seu Instagram (opcional)</label><input id="ig" autocapitalize="none" autocomplete="off" placeholder="@seuinstagram"><p class="hint">Sem Instagram? Deixe em branco. Sem WhatsApp nem Instagram você não conseguirá consultar o agendamento depois, então anote o horário.</p></div>
 <p class="msg" id="msg" role="alert"></p>
 <button class="btn" id="go">Confirmar agendamento</button></section>
+</div>
 <section id="done" hidden aria-live="polite"><h2>✅ Agendado!</h2><div class="sum" id="dsum"></div>
 <p>Chegue uns minutinhos antes. Se não puder vir, avise pelo WhatsApp.</p><a class="btn" id="dwa" style="display:block;text-align:center;text-decoration:none">Avisar no WhatsApp</a>
 <p><button class="btn sec" onclick="location.reload()">Fazer outro agendamento</button></p></section>
-<section id="lk" aria-labelledby="hlk"><h2 id="hlk">Consultar meu agendamento</h2>
+<section id="lk" aria-labelledby="hlk"><h2 id="hlk">Consultar ou cancelar meu agendamento</h2>
 <label for="lk-mode">Como você agendou?</label>
 <select id="lk-mode"><option value="wa">Com WhatsApp</option><option value="ig">Sem WhatsApp, com Instagram</option><option value="none">Sem WhatsApp e sem Instagram</option></select>
 <label for="lk-name">Seu nome</label><input id="lk-name" autocomplete="name" maxlength="60">
@@ -43,10 +46,12 @@ const api=async(u,o)=>{const r=await fetch(u,o);const j=await r.json();if(!r.ok)
 const dem={baixa:'Tempo baixo',média:'Tempo médio',alta:'Tempo alto'};
 const bl=iso=>st.cfg.schedule[new Date(iso+'T12:00:00Z').getUTCDay()];
 const isFull=(x,iso)=>{const b=bl(iso);return x.start_min<=b[0][0]&&x.end_min>=b[b.length-1][1]};
+const applyLock=l=>{$('#lockmsg').hidden=!l;$('#booking').hidden=!!l;if(l)$('#lockmsg').textContent='⛔ '+l.message};
 function show(id){$(id).hidden=false}
 function pick(container,btn){container.querySelectorAll('[aria-pressed]').forEach(b=>b.setAttribute('aria-pressed','false'));btn.setAttribute('aria-pressed','true')}
 (async()=>{
  const c=st.cfg=await api('/api/config');
+ applyLock(c.lock);
  const sb=$('#social'),lk=(t,u)=>{const a=document.createElement('a');a.className='btn sec sm';a.href=u;a.target='_blank';a.rel='noopener';a.textContent=t;sb.append(a)};
  lk('WhatsApp','https://wa.me/'+c.whatsapp);
  if(c.instagram){lk('Instagram','https://instagram.com/'+c.instagram);lk('Mensagem no Instagram','https://ig.me/m/'+c.instagram)}
@@ -104,20 +109,28 @@ $('#go').onclick=async()=>{
   $('#dsum').textContent=txt;
   $('#dwa').href='https://wa.me/'+st.cfg.whatsapp+'?text='+encodeURIComponent('Olá! Agendei pelo site: '+txt+'. Nome: '+$('#name').value);
   show('#done');$('#done').scrollIntoView();
- }catch(e){m.className='msg err';m.textContent=e.message;if(e.code===409)loadSlots()}
+ }catch(e){m.className='msg err';m.textContent=e.message;if(e.code===409)loadSlots();if(e.code===423)applyLock({message:e.message})}
  $('#go').disabled=false};
 
+const lkBody=()=>({name:$('#lk-name').value,phone:$('#lk-phone').value,mode:$('#lk-mode').value,instagram:$('#lk-ig').value,date:$('#lk-date').value});
+async function cancelBk(id){
+ if(!confirm('Cancelar este horário?'))return;
+ const m=$('#lk-msg');
+ try{await api('/api/cancel',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({...lkBody(),id})});
+  await $('#lk-go').onclick();m.className='msg ok';m.textContent='Horário cancelado.'}
+ catch(e){m.className='msg err';m.textContent=e.message}}
 const fd=d=>d.slice(8)+'/'+d.slice(5,7);
 $('#nowa').onchange=()=>{$('#wa-box').hidden=$('#nowa').checked;$('#ig-box').hidden=!$('#nowa').checked};
 $('#lk-mode').onchange=()=>{const m=$('#lk-mode').value;$('#lk-wa').hidden=m!=='wa';$('#lk-igb').hidden=m!=='ig';$('#lk-dt').hidden=m!=='none'};
 $('#lk-go').onclick=async()=>{
  const m=$('#lk-msg'),o=$('#lk-out');m.className='msg';m.textContent='';o.innerHTML='';$('#lk-go').disabled=true;
- try{const j=await api('/api/lookup',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:$('#lk-name').value,phone:$('#lk-phone').value,mode:$('#lk-mode').value,instagram:$('#lk-ig').value,date:$('#lk-date').value})});
+ try{const j=await api('/api/lookup',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(lkBody())});
   if(!j.bookings.length){m.textContent='Nenhum agendamento encontrado. Confira o nome e o contato usados.';}
-  else j.bookings.forEach(b=>{const d=document.createElement('div');d.className='sum';d.innerHTML='<b></b><br><span></span>';d.children[0].textContent=b.label+' — '+R(b.price);d.children[2].textContent=dl(b.date)+', '+hm(b.start_min)+' às '+hm(b.end_min);o.append(d)});
+  else j.bookings.forEach(b=>{const d=document.createElement('div');d.className='sum';d.innerHTML='<b></b><br><span></span>';d.children[0].textContent=b.label+' — '+R(b.price);d.children[2].textContent=dl(b.date)+', '+hm(b.start_min)+' às '+hm(b.end_min);const x=document.createElement('button');x.className='btn sec sm';x.style.marginTop='8px';x.textContent='Cancelar este horário';x.onclick=()=>cancelBk(b.id);d.append(document.createElement('br'),x);o.append(d)});
  }catch(e){m.className='msg err';m.textContent=e.message}
  $('#lk-go').disabled=false};
 (async()=>{const t=setInterval(()=>{if(!st.cfg)return;clearInterval(t);
  for(const x of st.cfg.closures){const p=document.createElement('p');p.className='note';
   p.textContent='⚠️ Sem atendimento '+(x.start_date===x.end_date?'em '+fd(x.start_date):'de '+fd(x.start_date)+' a '+fd(x.end_date))+(x.start_min<=0&&x.end_min>=1440?'':' (das '+hm(x.start_min)+' às '+hm(x.end_min)+')')+(x.reason?' — '+x.reason:'')+'.';$('#avisos').append(p)}},150)})();
+setInterval(async()=>{try{const c=await api('/api/config');st.cfg.closures=c.closures;applyLock(c.lock)}catch(e){}},60000);
 </script></body></html>
