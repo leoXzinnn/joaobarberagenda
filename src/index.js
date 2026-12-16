@@ -4,6 +4,7 @@ const STEP = 10;                         // grade de horários, em minutos
 const DEFAULT_BLOCKS = [[480, 690], [780, 1140]]; // seg–sáb: 08:00–11:30 e 13:00–19:00 (intervalo 11:30–13:00)
 const SCHEDULE = { 0: [[420, 780]] };    // domingo: 07:00–13:00 (sem intervalo)
 const CLOSED_DAYS = [];                  // dias da semana sem atendimento (0 = domingo)
+const LOCK_DURING_BREAK = false;         // true = bloqueia o site inteiro também no intervalo de almoço
 const MAX_DAYS = 30;                     // quantos dias à frente pode agendar
 const MAX_ACTIVE_PER_PHONE = 2;          // limite de agendamentos futuros por telefone
 
@@ -12,7 +13,7 @@ const MAX_ACTIVE_PER_PHONE = 2;          // limite de agendamentos futuros por t
 const SERVICES = [
   { id: 'degrade', name: 'Corte degradê', price: 28, min: 40, group: 'Serviços' },
   { id: 'social', name: 'Corte social', price: 23, min: 30, group: 'Serviços' },
-  { id: 'barba', name: 'Barba', price: 18, min: 20, group: 'Serviços' },
+  { id: 'barba', name: 'Barba', price: 18, min: 30, group: 'Serviços' },
   { id: 'pigmentacao', name: 'Pigmentação', price: 18, min: 40, group: 'Serviços' },
   { id: 'pezinho', name: 'Pezinho', price: 8, min: 10, group: 'Serviços' },
   { id: 'sobrancelha', name: 'Sobrancelha', price: 8, min: 10, group: 'Serviços' },
@@ -23,8 +24,10 @@ const SERVICES = [
   { id: 'soc-bar', name: 'Social + barba', price: 41, min: 50, group: 'Combos' },
   { id: 'soc-sob', name: 'Social + sobrancelha', price: 31, min: 40, group: 'Combos' },
   { id: 'soc-bar-sob', name: 'Social + barba + sobrancelha', price: 49, min: 45, group: 'Combos' },
-  // Sem preço definido: vira "consultar" e o cliente é levado ao WhatsApp
-  { id: 'soc-tint', name: 'Social + tintura', price: null, min: 50, group: 'Combos', whatsapp: true },
+  { id: 'soc-tint', name: 'Social + tintura', price: 41, min: 50, group: 'Combos' },
+  { id: 'deg-bar-sob-pig', name: 'Degradê + barba + sobrancelha + pigmentação', price: 72, min: 90, group: 'Combos' },
+  { id: 'soc-sob-tint', name: 'Social + sobrancelha + tintura', price: 49, min: 60, group: 'Combos' },
+  { id: 'soc-sob-tint-bar', name: 'Social + sobrancelha + tintura + barba', price: 67, min: 75, group: 'Combos' },
 ];
 const demand = (m) => (m <= 20 ? 'baixa' : m <= 50 ? 'média' : 'alta');
 
@@ -118,6 +121,49 @@ async function createBooking(env, { date, start, min, label, price, name, phone,
   return { ok: true, id: r.meta.last_row_id, start, end };
 }
 
+async function findBookings(env, b) {
+  const mode = ['wa', 'ig', 'none'].includes(b.mode) ? b.mode : 'wa';
+  const full = norm(b.name), first = full.split(' ')[0];
+  if (first.length < 2) return { error: 'Informe o nome usado no agendamento.' };
+  const now = nowLocal();
+  let q, arg;
+  if (mode === 'wa') {
+    arg = normPhone(b.phone);
+    if (arg.length < 10 || arg.length > 11) return { error: 'Informe o WhatsApp usado no agendamento (com DDD).' };
+    q = "(phone=?1 OR phone='55'||?1)";
+  } else if (mode === 'ig') {
+    arg = cleanIg(b.instagram);
+    if (!arg) return { error: 'Informe o @ do Instagram usado no agendamento.' };
+    q = 'instagram=?1';
+  } else {
+    // sem WhatsApp e sem Instagram: nome completo + dia marcado funcionam como "senha"
+    if (full.split(' ').length < 2) return { error: 'Informe o nome completo, igual ao do agendamento.' };
+    if (!validDate(b.date)) return { error: 'Informe o dia do agendamento.' };
+    arg = b.date;
+    q = "date=?1 AND phone='' AND instagram=''";
+  }
+  const { results } = await env.DB.prepare(`SELECT id,date,start_min,end_min,label,price,client_name FROM bookings WHERE ${q} AND status='active' AND date>=?2 ORDER BY date,start_min`).bind(arg, now.date).all();
+  return { rows: results.filter((r) => (mode === 'none' ? norm(r.client_name) === full : norm(r.client_name).split(' ')[0] === first) && (r.date > now.date || r.end_min > now.min)) };
+}
+
+const hmStr = (m) => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+// Bloqueio total do agendamento enquanto uma folga/pausa estiver em andamento (agora)
+async function activeLock(env) {
+  const now = nowLocal();
+  const c = await env.DB.prepare('SELECT end_date,end_min,reason FROM closures WHERE start_date<=?1 AND end_date>=?1 AND start_min<=?2 AND end_min>?2 ORDER BY end_date DESC, end_min DESC LIMIT 1').bind(now.date, now.min).first();
+  if (c) {
+    const fd = c.end_date.slice(8) + '/' + c.end_date.slice(5, 7);
+    const t = c.end_min >= 1440 ? `Estamos de folga até ${fd}.` : `Estamos em pausa até ${hmStr(c.end_min)}.`;
+    return { message: `Agendamento indisponível no momento. ${t}${c.reason ? ' (' + c.reason + ')' : ''}` };
+  }
+  if (LOCK_DURING_BREAK) {
+    const bl = blocksFor(now.date);
+    for (let i = 0; i < bl.length - 1; i++)
+      if (now.min >= bl[i][1] && now.min < bl[i + 1][0]) return { message: `Agendamento indisponível no momento. Estamos em intervalo até ${hmStr(bl[i + 1][0])}.` };
+  }
+  return null;
+}
+
 // ====== ROTAS ======
 export default {
   async fetch(req, env) {
@@ -130,7 +176,7 @@ export default {
         const now = nowLocal();
         const { results: cl } = await env.DB.prepare('SELECT start_date,end_date,start_min,end_min,reason FROM closures WHERE end_date>=? ORDER BY start_date').bind(now.date).all();
         return json({
-          closures: cl, schedule: [0, 1, 2, 3, 4, 5, 6].map((i) => SCHEDULE[i] || DEFAULT_BLOCKS), instagram: env.INSTAGRAM || '', today: now.date, maxDays: MAX_DAYS, closedDays: CLOSED_DAYS, whatsapp: env.WHATSAPP,
+          lock: await activeLock(env), closures: cl, schedule: [0, 1, 2, 3, 4, 5, 6].map((i) => SCHEDULE[i] || DEFAULT_BLOCKS), instagram: env.INSTAGRAM || '', today: now.date, maxDays: MAX_DAYS, closedDays: CLOSED_DAYS, whatsapp: env.WHATSAPP,
           services: SERVICES.map((s) => ({ ...s, demand: demand(s.min) })),
         });
       }
@@ -145,6 +191,8 @@ export default {
         return json({ slots: closed ? [] : await freeSlots(env, date, dur), closed: closed ? closed.reason || 'Fechado' : null });
       }
       if (path === '/api/book' && req.method === 'POST') {
+        const lk = await activeLock(env);
+        if (lk) return json({ error: lk.message }, 423);
         const b = await req.json();
         const sv = SERVICES.find((s) => s.id === b.service && !s.whatsapp);
         const now = nowLocal();
@@ -161,30 +209,18 @@ export default {
       }
 
       if (path === '/api/lookup' && req.method === 'POST') {
+        const r = await findBookings(env, await req.json());
+        if (r.error) return json({ error: r.error }, 400);
+        return json({ bookings: r.rows.map(({ id, date, start_min, end_min, label, price }) => ({ id, date, start_min, end_min, label, price })) });
+      }
+      if (path === '/api/cancel' && req.method === 'POST') {
         const b = await req.json();
-        const mode = ['wa', 'ig', 'none'].includes(b.mode) ? b.mode : 'wa';
-        const full = norm(b.name), first = full.split(' ')[0];
-        if (first.length < 2) return json({ error: 'Informe o nome usado no agendamento.' }, 400);
-        const now = nowLocal();
-        let q, arg;
-        if (mode === 'wa') {
-          arg = normPhone(b.phone);
-          if (arg.length < 10 || arg.length > 11) return json({ error: 'Informe o WhatsApp usado no agendamento (com DDD).' }, 400);
-          q = "(phone=?1 OR phone='55'||?1)";
-        } else if (mode === 'ig') {
-          arg = cleanIg(b.instagram);
-          if (!arg) return json({ error: 'Informe o @ do Instagram usado no agendamento.' }, 400);
-          q = 'instagram=?1';
-        } else {
-          // sem WhatsApp e sem Instagram: nome completo + dia marcado funcionam como "senha"
-          if (full.split(' ').length < 2) return json({ error: 'Informe o nome completo, igual ao do agendamento.' }, 400);
-          if (!validDate(b.date)) return json({ error: 'Informe o dia do agendamento.' }, 400);
-          arg = b.date;
-          q = "date=?1 AND phone='' AND instagram=''";
-        }
-        const { results } = await env.DB.prepare(`SELECT date,start_min,end_min,label,price,client_name FROM bookings WHERE ${q} AND status='active' AND date>=?2 ORDER BY date,start_min`).bind(arg, now.date).all();
-        const rows = results.filter((r) => (mode === 'none' ? norm(r.client_name) === full : norm(r.client_name).split(' ')[0] === first) && (r.date > now.date || r.end_min > now.min));
-        return json({ bookings: rows.map(({ date, start_min, end_min, label, price }) => ({ date, start_min, end_min, label, price })) });
+        if (!Number.isInteger(b.id)) return json({ error: 'Dados inválidos.' }, 400);
+        const r = await findBookings(env, b); // reconfere nome + contato antes de cancelar
+        if (r.error) return json({ error: r.error }, 400);
+        if (!r.rows.some((x) => x.id === b.id)) return json({ error: 'Agendamento não encontrado.' }, 404);
+        await env.DB.prepare("UPDATE bookings SET status='cancelled' WHERE id=? AND status='active'").bind(b.id).run();
+        return json({ ok: true });
       }
 
       // ---------- Barbeiro ----------
@@ -229,6 +265,12 @@ export default {
           const b = await req.json();
           if (!Number.isInteger(b.id)) return json({ error: 'Dados inválidos.' }, 400);
           await env.DB.prepare('DELETE FROM closures WHERE id=?').bind(b.id).run();
+          return json({ ok: true });
+        }
+        if (path === '/api/admin/delete' && req.method === 'POST') {
+          const b = await req.json();
+          if (!Number.isInteger(b.id)) return json({ error: 'Dados inválidos.' }, 400);
+          await env.DB.prepare("DELETE FROM bookings WHERE id=? AND status<>'active'").bind(b.id).run();
           return json({ ok: true });
         }
         if (path === '/api/admin/status' && req.method === 'POST') {
