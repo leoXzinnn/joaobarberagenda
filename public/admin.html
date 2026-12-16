@@ -45,7 +45,7 @@ async function load(){
  const j=await api('/api/admin/day?date='+date);
  if(!st.svs.length){st.svs=j.services;$('#sv').innerHTML=j.services.map(s=>`<option value="${s.id}">${s.name} — ${s.min} min</option>`).join('')+'<option value="_c">Outro (personalizado)…</option>'}
  const L=$('#list');L.innerHTML='';
- (j.closures||[]).forEach(x=>{const w=document.createElement('p');w.className='warn';w.textContent='🚫 Sem atendimento '+(x.start_min<=480&&x.end_min>=1140?'o dia todo':'das '+hm(x.start_min)+' às '+hm(x.end_min))+(x.reason?' — '+x.reason:'');L.append(w)});
+ (j.closures||[]).forEach(x=>{const w=document.createElement('p');w.className='warn';w.textContent='🚫 Sem atendimento '+(x.start_min<=420&&x.end_min>=1140?'o dia todo':'das '+hm(x.start_min)+' às '+hm(x.end_min))+(x.reason?' — '+x.reason:'');L.append(w)});
  if(!j.bookings.length)L.innerHTML='<p class="empty">Nenhum atendimento neste dia.</p>';
  for(const b of j.bookings){
   const off=b.status!=='active',d=document.createElement('div');d.className='bk'+(off?' off':'');
@@ -88,7 +88,7 @@ async function closures(){
  const {closures:l}=await api('/api/admin/closures');const L=$('#flist');L.innerHTML='';
  if(!l.length)L.innerHTML='<p class="empty">Nenhum período cadastrado.</p>';
  l.forEach(x=>{const d=document.createElement('div');d.className='bk';const i=document.createElement('div');
-  const full=x.start_min<=480&&x.end_min>=1140;
+  const full=x.start_min<=420&&x.end_min>=1140;
   i.textContent=(x.start_date===x.end_date?fd(x.start_date):fd(x.start_date)+' a '+fd(x.end_date))+(full?' • dia todo':' • das '+hm(x.start_min)+' às '+hm(x.end_min))+(x.reason?' • '+x.reason:'');
   const b=document.createElement('button');b.className='btn sec sm';b.textContent='Remover';
   b.onclick=async()=>{if(!confirm('Remover este período?'))return;await post('/api/admin/closure/delete',{id:x.id});closures();load()};
