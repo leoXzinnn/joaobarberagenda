@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="robots" content="noindex,nofollow">
-<title>Painel — João Barber</title><link rel="stylesheet" href="/style.css"></head>
+<title>Painel — João Barber</title><link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="stylesheet" href="/style.css"></head>
 <body>
 <header><svg viewBox="0 0 64 48" role="img" aria-label="Logo JB"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e9d5ff"/><stop offset="1" stop-color="#9b30ff"/></linearGradient></defs><text x="32" y="42" text-anchor="middle" font-family="Arial Black,Arial,sans-serif" font-weight="900" font-size="48" fill="url(#g)">JB</text></svg>
 <div><h1>Painel do barbeiro</h1><p>Uso privado</p></div></header>
@@ -19,8 +19,16 @@
 <div class="row"><div style="flex:1"><label for="cm">Duração (min)</label><input id="cm" type="number" min="10" max="240" step="5" value="60"></div><div style="flex:1"><label for="cp">Preço (R$)</label><input id="cp" type="number" min="0" step="0.5"></div></div></div>
 <label for="cn">Nome do cliente</label><input id="cn" maxlength="60">
 <label for="ct">WhatsApp (opcional)</label><input id="ct" type="tel" inputmode="tel">
+<label for="ci">Instagram (opcional)</label><input id="ci" autocapitalize="none" placeholder="@cliente">
 <h3>Horários livres neste dia</h3><div id="slots" class="row" aria-live="polite"></div>
 <p class="msg" id="am" role="alert"></p><button class="btn" id="add" disabled>Agendar</button></section>
+<section><h2>Folgas e encerramentos</h2>
+<div class="row"><div style="flex:1;min-width:140px"><label for="fs">De</label><input type="date" id="fs"></div><div style="flex:1;min-width:140px"><label for="fe">Até</label><input type="date" id="fe"></div></div>
+<label class="chk"><input type="checkbox" id="fall" checked> Dia inteiro</label>
+<div id="fhrs" class="row" hidden><div style="flex:1"><label for="ff">Das</label><input type="time" id="ff" value="08:00"></div><div style="flex:1"><label for="ft">Até</label><input type="time" id="ft" value="12:00"></div></div>
+<label for="fr">Motivo (aparece no site, opcional)</label><input id="fr" maxlength="80" placeholder="Ex.: Folga, férias, feriado…">
+<p class="msg" id="fm" role="alert"></p><button class="btn" id="fadd">Salvar período</button>
+<h3>Períodos cadastrados</h3><div id="flist"></div></section>
 </div>
 </main>
 <script>
@@ -37,6 +45,7 @@ async function load(){
  const j=await api('/api/admin/day?date='+date);
  if(!st.svs.length){st.svs=j.services;$('#sv').innerHTML=j.services.map(s=>`<option value="${s.id}">${s.name} — ${s.min} min</option>`).join('')+'<option value="_c">Outro (personalizado)…</option>'}
  const L=$('#list');L.innerHTML='';
+ (j.closures||[]).forEach(x=>{const w=document.createElement('p');w.className='warn';w.textContent='🚫 Sem atendimento '+(x.start_min<=480&&x.end_min>=1140?'o dia todo':'das '+hm(x.start_min)+' às '+hm(x.end_min))+(x.reason?' — '+x.reason:'');L.append(w)});
  if(!j.bookings.length)L.innerHTML='<p class="empty">Nenhum atendimento neste dia.</p>';
  for(const b of j.bookings){
   const off=b.status!=='active',d=document.createElement('div');d.className='bk'+(off?' off':'');
@@ -44,7 +53,7 @@ async function load(){
   info.innerHTML='<div class="t"></div><div></div><small></small>';
   info.children[0].textContent=hm(b.start_min)+' – '+hm(b.end_min);
   info.children[1].textContent=b.client_name+' • '+b.label+' • '+R(b.price);
-  info.children[2].textContent=(b.phone?b.phone+' • ':'')+(b.source==='site'?'Agendado pelo site':'Lançado por você')+(b.status==='noshow'?' • FALTOU':b.status==='cancelled'?' • CANCELADO':'');
+  info.children[2].textContent=(b.phone?b.phone+' • ':b.instagram?'@'+b.instagram+' • ':'sem contato • ')+(b.source==='site'?'Agendado pelo site':'Lançado por você')+(b.status==='noshow'?' • FALTOU':b.status==='cancelled'?' • CANCELADO':'');
   const a=document.createElement('div');a.className='acts';
   const mk=(t,s)=>{const x=document.createElement('button');x.className='btn sec sm';x.textContent=t;x.onclick=async()=>{try{await post('/api/admin/status',{id:b.id,status:s});load();slots()}catch(e){alert(e.message)}};a.append(x)};
   if(!off){mk('Cancelar','cancelled');mk('Faltou','noshow')}else mk('Reativar','active');
@@ -64,13 +73,30 @@ async function slots(){
 $('#sv').onchange=()=>{$('#custom').hidden=$('#sv').value!=='_c';slots()};$('#cm').onchange=slots;
 $('#add').onclick=async()=>{
  const m=$('#am');m.className='msg';m.textContent='';const c=cur();
- try{await post('/api/admin/book',{...c,label:$('#cl').value,price:$('#cp').value,date:$('#date').value,start:st.start,name:$('#cn').value,phone:$('#ct').value});
-  m.className='msg ok';m.textContent='Agendado!';$('#cn').value=$('#ct').value='';load()}catch(e){m.className='msg err';m.textContent=e.message;slots()}};
+ try{await post('/api/admin/book',{...c,label:$('#cl').value,price:$('#cp').value,date:$('#date').value,start:st.start,name:$('#cn').value,phone:$('#ct').value,instagram:$('#ci').value});
+  m.className='msg ok';m.textContent='Agendado!';$('#cn').value=$('#ct').value=$('#ci').value='';load()}catch(e){m.className='msg err';m.textContent=e.message;slots()}};
 $('#prev').onclick=()=>shift(-1);$('#next').onclick=()=>shift(1);$('#date').onchange=load;
 $('#today').onclick=async()=>{const j=await api('/api/admin/day?date=2000-01-01');$('#date').value=j.today;load()};
 $('#out').onclick=async()=>{await post('/api/admin/logout');showLogin()};
 async function enter(){try{const j=await api('/api/admin/day?date=2000-01-01');$('#date').value=j.today;$('#login').hidden=true;$('#app').hidden=false;load()}catch(e){showLogin()}}
 $('#lb').onclick=async()=>{try{await post('/api/admin/login',{password:$('#pw').value});$('#pw').value='';enter()}catch(e){$('#lm').textContent=e.message}};
 $('#pw').onkeydown=e=>{if(e.key==='Enter')$('#lb').click()};
-enter();
+const tm=v=>{const [h,m]=v.split(':');return +h*60+ +m};
+const fd=d=>d.slice(8)+'/'+d.slice(5,7)+'/'+d.slice(0,4);
+$('#fall').onchange=()=>{$('#fhrs').hidden=$('#fall').checked};
+async function closures(){
+ const {closures:l}=await api('/api/admin/closures');const L=$('#flist');L.innerHTML='';
+ if(!l.length)L.innerHTML='<p class="empty">Nenhum período cadastrado.</p>';
+ l.forEach(x=>{const d=document.createElement('div');d.className='bk';const i=document.createElement('div');
+  const full=x.start_min<=480&&x.end_min>=1140;
+  i.textContent=(x.start_date===x.end_date?fd(x.start_date):fd(x.start_date)+' a '+fd(x.end_date))+(full?' • dia todo':' • das '+hm(x.start_min)+' às '+hm(x.end_min))+(x.reason?' • '+x.reason:'');
+  const b=document.createElement('button');b.className='btn sec sm';b.textContent='Remover';
+  b.onclick=async()=>{if(!confirm('Remover este período?'))return;await post('/api/admin/closure/delete',{id:x.id});closures();load()};
+  d.append(i,b);L.append(d)})}
+$('#fadd').onclick=async()=>{
+ const m=$('#fm');m.className='msg';m.textContent='';
+ try{const r=await post('/api/admin/closure',{start:$('#fs').value,end:$('#fe').value||$('#fs').value,allDay:$('#fall').checked,from:tm($('#ff').value||'0:0'),to:tm($('#ft').value||'0:0'),reason:$('#fr').value});
+  m.className='msg ok';m.textContent=r.conflicts?'Salvo! Atenção: há '+r.conflicts+' agendamento(s) ativo(s) nesse período. Cancele-os manualmente.':'Período salvo!';
+  $('#fr').value='';closures();load()}catch(e){m.className='msg err';m.textContent=e.message}};
+enter().then(()=>{$('#fs').value=$('#fe').value=$('#date').value;closures()});
 </script></body></html>

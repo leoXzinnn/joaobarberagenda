@@ -1,12 +1,13 @@
 <!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark">
-<title>João Barber — Agende seu horário</title><link rel="stylesheet" href="/style.css"></head>
+<title>João Barber — Agende seu horário</title><link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="stylesheet" href="/style.css"></head>
 <body>
 <header>
 <svg viewBox="0 0 64 48" role="img" aria-label="Logo JB"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e9d5ff"/><stop offset="1" stop-color="#9b30ff"/></linearGradient></defs><text x="32" y="42" text-anchor="middle" font-family="Arial Black,Arial,sans-serif" font-weight="900" font-size="48" fill="url(#g)">JB</text></svg>
 <div><h1>João barber</h1><p>Agende seu horário online</p></div>
 </header>
 <main>
+<div id="avisos"></div>
 <section aria-labelledby="h1"><h2 id="h1">1. Escolha o serviço</h2><div id="services"></div>
 <p class="note" id="wa-note"></p></section>
 <section id="s2" hidden aria-labelledby="h2"><h2 id="h2">2. Escolha o dia</h2><div class="row" id="days" role="group" aria-label="Dias disponíveis"></div></section>
@@ -14,12 +15,21 @@
 <section id="s4" hidden aria-labelledby="h4"><h2 id="h4">4. Seus dados</h2>
 <div class="sum" id="sum"></div>
 <label for="name">Seu nome</label><input id="name" autocomplete="name" maxlength="60">
-<label for="phone">Seu WhatsApp (com DDD)</label><input id="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="(87) 99999-9999">
+<div id="wa-box"><label for="phone">Seu WhatsApp (com DDD)</label><input id="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="(87) 99999-9999"></div>
+<label class="chk"><input type="checkbox" id="nowa"> Não tenho WhatsApp</label>
+<div id="ig-box" hidden><label for="ig">Seu Instagram (opcional)</label><input id="ig" autocapitalize="none" autocomplete="off" placeholder="@seuinstagram"><p class="hint">Sem Instagram? Deixe em branco. Sem WhatsApp nem Instagram você não conseguirá consultar o agendamento depois, então anote o horário.</p></div>
 <p class="msg" id="msg" role="alert"></p>
 <button class="btn" id="go">Confirmar agendamento</button></section>
 <section id="done" hidden aria-live="polite"><h2>✅ Agendado!</h2><div class="sum" id="dsum"></div>
 <p>Chegue uns minutinhos antes. Se não puder vir, avise pelo WhatsApp.</p><a class="btn" id="dwa" style="display:block;text-align:center;text-decoration:none">Avisar no WhatsApp</a>
 <p><button class="btn sec" onclick="location.reload()">Fazer outro agendamento</button></p></section>
+<section id="lk" aria-labelledby="hlk"><h2 id="hlk">Consultar meu agendamento</h2>
+<label for="lk-name">Seu nome</label><input id="lk-name" autocomplete="name" maxlength="60">
+<div id="lk-wa"><label for="lk-phone">WhatsApp usado no agendamento</label><input id="lk-phone" type="tel" inputmode="tel" placeholder="(87) 99999-9999"></div>
+<label class="chk"><input type="checkbox" id="lk-nowa"> Agendei sem WhatsApp</label>
+<div id="lk-igb" hidden><label for="lk-ig">Instagram usado no agendamento</label><input id="lk-ig" autocapitalize="none" autocomplete="off" placeholder="@seuinstagram"></div>
+<p class="msg" id="lk-msg" role="alert"></p><div id="lk-out" aria-live="polite"></div>
+<button class="btn sec" id="lk-go">Consultar</button></section>
 </main>
 <script>
 const $=s=>document.querySelector(s),st={};
@@ -52,18 +62,22 @@ function buildDays(){
   const d=new Date(c.today+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+i);
   if(c.closedDays.includes(d.getUTCDay()))continue;n++;
   const iso=d.toISOString().slice(0,10);
+  const full=c.closures.find(x=>x.full&&x.start_date<=iso&&x.end_date>=iso);
   const b=document.createElement('button');b.className='day';b.setAttribute('aria-pressed','false');
   b.innerHTML='<small></small><b></b>';
   b.children[0].textContent=i===0?'Hoje':d.toLocaleDateString('pt-BR',{timeZone:'UTC',weekday:'short'}).replace('.','');
   b.children[1].textContent=d.toLocaleDateString('pt-BR',{timeZone:'UTC',day:'2-digit',month:'2-digit'});
-  b.setAttribute('aria-label',dl(iso));
-  b.onclick=()=>{pick(box,b);st.date=iso;st.start=null;$('#s4').hidden=true;loadSlots()};
+  b.setAttribute('aria-label',dl(iso)+(full?' — sem atendimento':''));
+  if(full){b.disabled=true;b.style.opacity='.5';b.style.cursor='not-allowed';b.children[0].textContent='Folga'}
+  else b.onclick=()=>{pick(box,b);st.date=iso;st.start=null;$('#s4').hidden=true;loadSlots()};
   box.append(b)}
 }
 async function loadSlots(){
  const box=$('#slots');box.textContent='Carregando…';show('#s3');
- try{const {slots}=await api('/api/slots?date='+st.date+'&service='+st.sv.id);
+ try{const {slots,closed}=await api('/api/slots?date='+st.date+'&service='+st.sv.id);
   box.innerHTML='';
+  if(closed){box.innerHTML='<p class="empty"></p>';box.firstChild.textContent='Sem atendimento nesse dia'+(closed!=='Fechado'?' ('+closed+')':'')+'. Escolha outro dia.';return}
+  for(const x of st.cfg.closures.filter(x=>!x.full&&x.start_date<=st.date&&x.end_date>=st.date)){const w=document.createElement('p');w.className='warn';w.textContent='Sem atendimento das '+hm(x.start_min)+' às '+hm(x.end_min)+(x.reason?' ('+x.reason+')':'')+'.';box.append(w)}
   if(!slots.length){box.innerHTML='<p class="empty">Sem horários livres nesse dia. Escolha outro dia.</p>';return}
   for(const [t,a,b] of [['Manhã',0,720],['Tarde',720,1440]]){
    const l=slots.filter(s=>s>=a&&s<b);if(!l.length)continue;
@@ -75,7 +89,7 @@ async function loadSlots(){
 $('#go').onclick=async()=>{
  const m=$('#msg');m.className='msg';m.textContent='';$('#go').disabled=true;
  try{
-  const r=await api('/api/book',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({service:st.sv.id,date:st.date,start:st.start,name:$('#name').value,phone:$('#phone').value})});
+  const r=await api('/api/book',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({service:st.sv.id,date:st.date,start:st.start,name:$('#name').value,phone:$('#phone').value,noWhatsapp:$('#nowa').checked,instagram:$('#ig').value})});
   ['#s2','#s3','#s4'].forEach(i=>$(i).hidden=true);
   const txt=st.sv.name+' — '+dl(st.date)+', '+hm(r.start)+' às '+hm(r.end);
   $('#dsum').textContent=txt;
@@ -83,4 +97,18 @@ $('#go').onclick=async()=>{
   show('#done');$('#done').scrollIntoView();
  }catch(e){m.className='msg err';m.textContent=e.message;if(e.code===409)loadSlots()}
  $('#go').disabled=false};
+
+const fd=d=>d.slice(8)+'/'+d.slice(5,7);
+$('#nowa').onchange=()=>{$('#wa-box').hidden=$('#nowa').checked;$('#ig-box').hidden=!$('#nowa').checked};
+$('#lk-nowa').onchange=()=>{$('#lk-wa').hidden=$('#lk-nowa').checked;$('#lk-igb').hidden=!$('#lk-nowa').checked};
+$('#lk-go').onclick=async()=>{
+ const m=$('#lk-msg'),o=$('#lk-out');m.className='msg';m.textContent='';o.innerHTML='';$('#lk-go').disabled=true;
+ try{const j=await api('/api/lookup',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:$('#lk-name').value,phone:$('#lk-phone').value,noWhatsapp:$('#lk-nowa').checked,instagram:$('#lk-ig').value})});
+  if(!j.bookings.length){m.textContent='Nenhum agendamento encontrado. Confira o nome e o contato usados.';}
+  else j.bookings.forEach(b=>{const d=document.createElement('div');d.className='sum';d.innerHTML='<b></b><br><span></span>';d.children[0].textContent=b.label+' — '+R(b.price);d.children[2].textContent=dl(b.date)+', '+hm(b.start_min)+' às '+hm(b.end_min);o.append(d)});
+ }catch(e){m.className='msg err';m.textContent=e.message}
+ $('#lk-go').disabled=false};
+(async()=>{const t=setInterval(()=>{if(!st.cfg)return;clearInterval(t);
+ for(const x of st.cfg.closures){const p=document.createElement('p');p.className='note';
+  p.textContent='⚠️ Sem atendimento '+(x.start_date===x.end_date?'em '+fd(x.start_date):'de '+fd(x.start_date)+' a '+fd(x.end_date))+(x.full?'':' (das '+hm(x.start_min)+' às '+hm(x.end_min)+')')+(x.reason?' — '+x.reason:'')+'.';$('#avisos').append(p)}},150)})();
 </script></body></html>
