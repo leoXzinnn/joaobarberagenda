@@ -39,6 +39,9 @@ const dayNum = (d) => Math.round(Date.parse(d + 'T12:00:00Z') / 86400000);
 const weekday = (d) => new Date(d + 'T12:00:00Z').getUTCDay();
 const validDate = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || '') && !isNaN(Date.parse(d + 'T12:00:00Z'));
 const cleanPhone = (p) => String(p || '').replace(/\D/g, '');
+const normPhone = (p) => { let d = String(p || '').replace(/\D/g, ''); if (d.length > 11 && d.startsWith('55')) d = d.slice(2); return d; };
+const cleanIg = (v) => { const x = String(v || '').trim().toLowerCase().replace(/^https?:\/\/(www\.)?instagram\.com\//, '').replace(/^@/, '').split(/[\/?\s]/)[0]; return /^[a-z0-9._]{1,30}$/.test(x) ? x : ''; };
+const norm = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().replace(/\s+/g, ' ');
 const clip = (s, n) => String(s || '').replace(/[<>]/g, '').trim().slice(0, n);
 const safeEq = (a, b) => { a = String(a); b = String(b); let r = a.length ^ b.length; for (let i = 0; i < Math.max(a.length, b.length); i++) r |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0); return r === 0; };
 
@@ -56,6 +59,31 @@ async function isAdmin(req, env) {
 }
 
 // ====== AGENDA ======
+async function closuresOn(env, date) {
+  const { results } = await env.DB.prepare('SELECT start_min, end_min, reason FROM closures WHERE start_date<=?1 AND end_date>=?1').bind(date).all();
+  return results;
+}
+const fullDay = (c) => c.start_min <= BLOCKS[0][0] && c.end_min >= BLOCKS[BLOCKS.length - 1][1];
+
+function readContact(b) {
+  if (!b.noWhatsapp) {
+    const phone = normPhone(b.phone);
+    if (phone.length < 10 || phone.length > 11) return { err: 'Informe um WhatsApp válido com DDD ou marque "Não tenho WhatsApp".' };
+    return { phone, ig: '' };
+  }
+  const raw = String(b.instagram || '').trim();
+  if (!raw) return { phone: '', ig: '' };
+  const ig = cleanIg(raw);
+  return ig ? { phone: '', ig } : { err: 'Instagram inválido. Use só o @ (ex.: @joao.silva).' };
+}
+async function countActive(env, name, phone, ig, today) {
+  let q, args;
+  if (phone) { q = "(phone=?1 OR phone='55'||?1)"; args = [phone]; }
+  else if (ig) { q = 'instagram=?1'; args = [ig]; }
+  else { q = "client_name=?1 AND phone='' AND instagram=''"; args = [name]; }
+  const r = await env.DB.prepare(`SELECT COUNT(*) n FROM bookings WHERE ${q} AND status='active' AND date>=?2`).bind(...args, today).first();
+  return r.n;
+}
 async function activeOn(env, date) {
   const { results } = await env.DB.prepare("SELECT start_min, end_min FROM bookings WHERE date=? AND status='active'").bind(date).all();
   return results;
@@ -63,7 +91,7 @@ async function activeOn(env, date) {
 function fitsBlock(start, end) { return BLOCKS.some(([a, b]) => start >= a && end <= b); }
 
 async function freeSlots(env, date, dur) {
-  const busy = await activeOn(env, date);
+  const busy = [...(await activeOn(env, date)), ...(await closuresOn(env, date))];
   const now = nowLocal();
   const out = [];
   for (const [a, b] of BLOCKS)
@@ -74,15 +102,16 @@ async function freeSlots(env, date, dur) {
   return out;
 }
 
-async function createBooking(env, { date, start, min, label, price, name, phone, source }) {
+async function createBooking(env, { date, start, min, label, price, name, phone, instagram, source }) {
   const end = start + min;
   if (!fitsBlock(start, end)) return { error: 'Horário fora do expediente.', status: 400 };
+  if ((await closuresOn(env, date)).some((c) => start < c.end_min && end > c.start_min)) return { error: 'Sem atendimento nesse horário (folga ou fechado).', status: 409 };
   // Inserção atômica: só grava se não houver sobreposição (evita dois clientes no mesmo horário)
   const r = await env.DB.prepare(
-    `INSERT INTO bookings (date,start_min,end_min,label,price,client_name,phone,source)
-     SELECT ?1,?2,?3,?4,?5,?6,?7,?8
+    `INSERT INTO bookings (date,start_min,end_min,label,price,client_name,phone,instagram,source)
+     SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9
      WHERE NOT EXISTS (SELECT 1 FROM bookings WHERE date=?1 AND status='active' AND start_min < ?3 AND end_min > ?2)`
-  ).bind(date, start, end, label, price, name, phone, source).run();
+  ).bind(date, start, end, label, price, name, phone || '', instagram || '', source).run();
   if (!r.meta.changes) return { error: 'Esse horário acabou de ser ocupado. Escolha outro.', status: 409 };
   return { ok: true, id: r.meta.last_row_id, start, end };
 }
@@ -97,8 +126,9 @@ export default {
       // ---------- Público ----------
       if (path === '/api/config' && req.method === 'GET') {
         const now = nowLocal();
+        const { results: cl } = await env.DB.prepare('SELECT start_date,end_date,start_min,end_min,reason FROM closures WHERE end_date>=? ORDER BY start_date').bind(now.date).all();
         return json({
-          today: now.date, maxDays: MAX_DAYS, closedDays: CLOSED_DAYS, whatsapp: env.WHATSAPP,
+          closures: cl.map((c) => ({ ...c, full: fullDay(c) })), today: now.date, maxDays: MAX_DAYS, closedDays: CLOSED_DAYS, whatsapp: env.WHATSAPP,
           services: SERVICES.map((s) => ({ ...s, demand: demand(s.min) })),
         });
       }
@@ -109,21 +139,43 @@ export default {
         if (!validDate(date) || !(dur >= 10 && dur <= 240)) return json({ error: 'Dados inválidos.' }, 400);
         const now = nowLocal();
         if (CLOSED_DAYS.includes(weekday(date)) || date < now.date) return json({ slots: [] });
-        return json({ slots: await freeSlots(env, date, dur) });
+        const closed = (await closuresOn(env, date)).find(fullDay);
+        return json({ slots: closed ? [] : await freeSlots(env, date, dur), closed: closed ? closed.reason || 'Fechado' : null });
       }
       if (path === '/api/book' && req.method === 'POST') {
         const b = await req.json();
         const sv = SERVICES.find((s) => s.id === b.service && !s.whatsapp);
         const now = nowLocal();
-        const name = clip(b.name, 60), phone = cleanPhone(b.phone);
+        const name = clip(b.name, 60);
+        const { phone, ig, err } = readContact(b);
         if (!sv || !validDate(b.date) || !Number.isInteger(b.start)) return json({ error: 'Dados inválidos.' }, 400);
-        if (name.length < 2 || phone.length < 10 || phone.length > 13) return json({ error: 'Informe seu nome e um WhatsApp válido com DDD.' }, 400);
+        if (name.length < 2) return json({ error: 'Informe seu nome.' }, 400);
+        if (err) return json({ error: err }, 400);
         if (b.date < now.date || dayNum(b.date) - dayNum(now.date) > MAX_DAYS || CLOSED_DAYS.includes(weekday(b.date))) return json({ error: 'Data indisponível.' }, 400);
         if (b.date === now.date && b.start < now.min) return json({ error: 'Esse horário já passou.' }, 400);
-        const c = await env.DB.prepare("SELECT COUNT(*) n FROM bookings WHERE phone=? AND status='active' AND date>=?").bind(phone, now.date).first();
-        if (c.n >= MAX_ACTIVE_PER_PHONE) return json({ error: 'Você já tem agendamentos em aberto. Para mais horários, chame no WhatsApp.' }, 429);
-        const r = await createBooking(env, { date: b.date, start: b.start, min: sv.min, label: sv.name, price: sv.price, name, phone, source: 'site' });
+        if ((await countActive(env, name, phone, ig, now.date)) >= MAX_ACTIVE_PER_PHONE) return json({ error: 'Você já tem agendamentos em aberto. Para mais horários, chame no WhatsApp.' }, 429);
+        const r = await createBooking(env, { date: b.date, start: b.start, min: sv.min, label: sv.name, price: sv.price, name, phone, instagram: ig, source: 'site' });
         return r.error ? json({ error: r.error }, r.status) : json(r);
+      }
+
+      if (path === '/api/lookup' && req.method === 'POST') {
+        const b = await req.json();
+        const first = norm(b.name).split(' ')[0];
+        if (first.length < 2) return json({ error: 'Informe o nome usado no agendamento.' }, 400);
+        const now = nowLocal();
+        let q, arg;
+        if (!b.noWhatsapp) {
+          arg = normPhone(b.phone);
+          if (arg.length < 10 || arg.length > 11) return json({ error: 'Informe o WhatsApp usado no agendamento (com DDD).' }, 400);
+          q = "(phone=?1 OR phone='55'||?1)";
+        } else {
+          arg = cleanIg(b.instagram);
+          if (!arg) return json({ error: 'Informe o @ do Instagram usado no agendamento.' }, 400);
+          q = 'instagram=?1';
+        }
+        const { results } = await env.DB.prepare(`SELECT date,start_min,end_min,label,price,client_name FROM bookings WHERE ${q} AND status='active' AND date>=?2 ORDER BY date,start_min`).bind(arg, now.date).all();
+        const rows = results.filter((r) => norm(r.client_name).split(' ')[0] === first && (r.date > now.date || r.end_min > now.min));
+        return json({ bookings: rows.map(({ date, start_min, end_min, label, price }) => ({ date, start_min, end_min, label, price })) });
       }
 
       // ---------- Barbeiro ----------
@@ -140,7 +192,7 @@ export default {
           const date = url.searchParams.get('date');
           if (!validDate(date)) return json({ error: 'Data inválida.' }, 400);
           const { results } = await env.DB.prepare('SELECT * FROM bookings WHERE date=? ORDER BY start_min').bind(date).all();
-          return json({ bookings: results, services: SERVICES.filter((s) => !s.whatsapp || true).map((s) => ({ id: s.id, name: s.name, price: s.price, min: s.min })), today: nowLocal().date });
+          return json({ closures: await closuresOn(env, date), bookings: results, services: SERVICES.filter((s) => !s.whatsapp || true).map((s) => ({ id: s.id, name: s.name, price: s.price, min: s.min })), today: nowLocal().date });
         }
         if (path === '/api/admin/book' && req.method === 'POST') {
           const b = await req.json();
@@ -149,8 +201,26 @@ export default {
           const label = sv ? sv.name : clip(b.label, 60);
           const price = b.price === '' || b.price == null ? (sv?.price ?? 0) : Number(b.price) || 0;
           if (!validDate(b.date) || !Number.isInteger(b.start) || !(min >= 10 && min <= 240) || !label) return json({ error: 'Dados inválidos.' }, 400);
-          const r = await createBooking(env, { date: b.date, start: b.start, min, label, price, name: clip(b.name, 60) || 'Cliente', phone: cleanPhone(b.phone), source: 'barbeiro' });
+          const r = await createBooking(env, { date: b.date, start: b.start, min, label, price, name: clip(b.name, 60) || 'Cliente', phone: normPhone(b.phone), instagram: cleanIg(b.instagram), source: 'barbeiro' });
           return r.error ? json({ error: r.error }, r.status) : json(r);
+        }
+        if (path === '/api/admin/closures' && req.method === 'GET') {
+          const { results } = await env.DB.prepare('SELECT * FROM closures WHERE end_date>=? ORDER BY start_date').bind(nowLocal().date).all();
+          return json({ closures: results });
+        }
+        if (path === '/api/admin/closure' && req.method === 'POST') {
+          const b = await req.json();
+          const from = b.allDay ? 0 : parseInt(b.from, 10), to = b.allDay ? 1440 : parseInt(b.to, 10);
+          if (!validDate(b.start) || !validDate(b.end) || b.end < b.start || !(from >= 0 && to <= 1440 && from < to)) return json({ error: 'Confira as datas e os horários.' }, 400);
+          await env.DB.prepare('INSERT INTO closures (start_date,end_date,start_min,end_min,reason) VALUES (?,?,?,?,?)').bind(b.start, b.end, from, to, clip(b.reason, 80)).run();
+          const c = await env.DB.prepare("SELECT COUNT(*) n FROM bookings WHERE status='active' AND date BETWEEN ? AND ? AND start_min<? AND end_min>?").bind(b.start, b.end, to, from).first();
+          return json({ ok: true, conflicts: c.n });
+        }
+        if (path === '/api/admin/closure/delete' && req.method === 'POST') {
+          const b = await req.json();
+          if (!Number.isInteger(b.id)) return json({ error: 'Dados inválidos.' }, 400);
+          await env.DB.prepare('DELETE FROM closures WHERE id=?').bind(b.id).run();
+          return json({ ok: true });
         }
         if (path === '/api/admin/status' && req.method === 'POST') {
           const b = await req.json();
