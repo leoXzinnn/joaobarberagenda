@@ -11,3 +11,7 @@
 
 Site do cliente: `/`  •  Painel do barbeiro: `/admin`
 Regras, serviços e preços: topo de `src/index.js`.
+
+## Atualização 2 (contato sem WhatsApp, consulta, folgas)
+Banco já existente: rode os 3 comandos de `migration-2.sql` no Console do D1 (um por vez).
+Banco novo: `schema.sql` já inclui tudo.

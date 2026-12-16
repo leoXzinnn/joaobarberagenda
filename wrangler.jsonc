@@ -1,5 +1,5 @@
 {
-  "name": "joaobarberagenda",
+  "name": "joao-barber",
   "main": "src/index.js",
   "compatibility_date": "2025-01-01",
   "assets": {
@@ -8,7 +8,7 @@
     "run_worker_first": ["/api/*"]
   },
   "d1_databases": [
-    { "binding": "DB", "database_name": "joao-barber-db", "database_id": "052f19c9-b4b1-4e10-93f0-fa5fa9ea2fe9" }
+    { "binding": "DB", "database_name": "joao-barber-db", "database_id": "COLE_AQUI_O_ID_DO_D1" }
   ],
-  "vars": { "WHATSAPP": "5589994275285" }
+  "vars": { "WHATSAPP": "5587999999999" }
 }
