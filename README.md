@@ -15,3 +15,8 @@ Regras, serviços e preços: topo de `src/index.js`.
 ## Atualização 2 (contato sem WhatsApp, consulta, folgas)
 Banco já existente: rode os 3 comandos de `migration-2.sql` no Console do D1 (um por vez).
 Banco novo: `schema.sql` já inclui tudo.
+
+## Atualização 3
+- Horários: seg–sáb 08:00–11:30 e 13:00–19:00 (intervalo bloqueado); domingo 07:00–13:00. Ajuste em `SCHEDULE` / `DEFAULT_BLOCKS` no topo de `src/index.js`.
+- Instagram do barbeiro: variável `INSTAGRAM` em `wrangler.jsonc` (só o @, sem o "@").
+- Não precisa mexer no banco (sem migração nova).
