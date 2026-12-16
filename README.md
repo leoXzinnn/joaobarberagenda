@@ -20,3 +20,9 @@ Banco novo: `schema.sql` já inclui tudo.
 - Horários: seg–sáb 08:00–11:30 e 13:00–19:00 (intervalo bloqueado); domingo 07:00–13:00. Ajuste em `SCHEDULE` / `DEFAULT_BLOCKS` no topo de `src/index.js`.
 - Instagram do barbeiro: variável `INSTAGRAM` em `wrangler.jsonc` (só o @, sem o "@").
 - Não precisa mexer no banco (sem migração nova).
+
+## Atualização 4
+Sem migração de banco. Novos combos, Social + tintura (R$41), barba 30 min, cliente cancela na consulta, barbeiro exclui registros cancelados/faltou.
+
+## Atualização 5
+Folga/pausa em andamento bloqueia todo o agendamento no site (servidor recusa com erro 423). `LOCK_DURING_BREAK` em `src/index.js` faz o mesmo no intervalo de almoço (desligado por padrão). Sem migração de banco.
